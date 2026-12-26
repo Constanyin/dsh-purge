@@ -63,7 +63,8 @@ const responses = {
   "/dsh-purge/own-servers": { ok: true, content: "example.test" },
   "/dsh-purge/hooks-deny": { ok: true, hooksDenyBypass: false },
   "/dsh-purge/drill-grant": { ok: true, granted: false },
-  "/dsh-purge/boost": { ok: true, enabled: true },
+  "/dsh-purge/boost": { ok: true, enabled: true, rewind: false },
+  "/dsh-purge/lifecycle": { ok: true, enabled: true, paused: false },
   "/dsh-purge/selfcheck": {
     ok: true,
     host: "/fixture",
@@ -195,7 +196,6 @@ assert(
 );
 if (process.env.PANEL_CLIENT) {
   assert.equal(plugin.name, "dsh-purge-community");
-  assert(!seats.some((seat) => seat.spec.id === "dsh-purge-rewind"));
 }
 const railSeat = seats.find((x) => x.spec.name === "sidebar.panellist");
 assert(railSeat, "left rail entry is registered");
@@ -227,6 +227,14 @@ win.confirm = () => true;
     tree = create(React.createElement(body, { t: ctx.locale.bind() }));
     await new Promise((r) => setTimeout(r, 15));
   });
+  if (process.env.PANEL_CLIENT) {
+    const rewindSeat = seats.find(
+      (x) => x.spec.name === "conversation.input.right",
+    );
+    assert(rewindSeat, "community build restores the composer rewind slot");
+    assert.equal(rewindSeat.spec.id, "dsh-purge-rewind");
+    assert.equal(rewindSeat.spec.order, 20);
+  }
   const root = tree.root,
     button = (text) =>
       root.findAllByType("button").find((x) => x.children.join("") === text);
@@ -383,6 +391,14 @@ win.confirm = () => true;
   );
   await click("状态");
   assert.doesNotMatch(JSON.stringify(tree.toJSON()), /状态读取失败/);
+  await click("更多");
+  const rewindSwitch = root
+    .findAllByType("label")
+    .find((x) => x.children.some((c) => typeof c === "string" && c.includes("回退按钮")))
+    ?.findByProps({ role: "switch" });
+  assert(rewindSwitch, "more tab renders RewindSetting switch");
+  assert.equal(rewindSwitch.props.checked, false);
+  await click("状态");
   const visible = () => JSON.stringify(tree.toJSON());
   const restore = "/dsh-purge/revert";
   const status = responses["/dsh-purge/status"];

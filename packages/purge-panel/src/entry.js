@@ -15,7 +15,7 @@ import { bindSessionContext } from "./state/session-context.js";
 import { bindPresetMenu } from "./state/preset-menu.js";
 import { installLegacyVisibility } from "./state/legacy-visibility.js";
 import { createRuntime } from "./state/runtime-lifecycle.js";
-import { installRewindDraftSync } from "./components/rewind.js";
+import { installRewindUi } from "./components/rewind.js";
 import { WelcomeNotice } from "./components/welcome.js";
 import { EnvAdaptSendGate } from "./components/env-gate.js";
 import { CompactionGuardNotice } from "./components/compaction-guard.js";
@@ -222,9 +222,8 @@ function installRuntime(ctx, initial) {
     ),
   );
   ctx.effect(startGrantSync, "panel grant sync");
-  // Legacy API callers can still restore a composer draft. This slot renders nothing.
   ctx.inject(["sessions", "uiWorkspace", "conversation"], (host) =>
-    installRewindDraftSync(host, runtime),
+    installRewindUi(host, runtime),
   );
   ctx.slots.inject("shell.overlay", () =>
     ctx.slots.register(

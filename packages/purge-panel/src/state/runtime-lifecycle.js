@@ -9,15 +9,20 @@ export function createRuntime(initial = {}) {
   let scope = initial;
   const namespace = initial.draft_namespace;
   const listeners = new Set();
+  const changeListeners = new Set();
   function setActive(next) {
     if (active === next) return;
     active = next;
-    for (const listener of listeners) listener(active);
+    for (const listener of [...listeners]) listener(active);
+  }
+  function notifyChange() {
+    for (const listener of [...changeListeners]) listener(revision);
   }
   function update(value) {
     revision++;
     if (!value || (namespace && namespace !== value.draft_namespace)) {
       setActive(false);
+      notifyChange();
       return;
     }
     if (value.preset_mode !== undefined) scope = value;
@@ -26,6 +31,7 @@ export function createRuntime(initial = {}) {
         !value.paused &&
         !value.resume_restart_required,
     );
+    notifyChange();
   }
   function limited() {
     return (
@@ -60,11 +66,16 @@ export function createRuntime(initial = {}) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    onChange(listener) {
+      changeListeners.add(listener);
+      return () => changeListeners.delete(listener);
+    },
     revision: () => revision,
     update,
     suspend: () => {
       revision++;
       setActive(false);
+      notifyChange();
     },
   };
 }

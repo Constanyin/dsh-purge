@@ -510,6 +510,22 @@ const panelZh = {
   "panel.shellSeparator": "、",
   "maint.partialList": "；",
   "maint.cleanupSeparator": "，",
+  "rewind.settings": "会话外观",
+  "rewind.show": "显示输入框回退按钮",
+  "rewind.readAgain": "重新读取",
+  "rewind.label": "回退",
+  "rewind.aria": "回退",
+  "rewind.busy": "回退中…",
+  "rewind.empty": "没有可回退的上一句",
+  "rewind.fail": "回退失败: {error}",
+  "rewind.once": "回退一次",
+  "rewind.once.hint": "把这一轮发出去的那句放回输入框，并清掉这一轮",
+  "rewind.round": "回退上一轮",
+  "rewind.round.hint": "把这一轮发出去的那句放回输入框；子代理也只撤这一轮",
+  "rewind.round.subagentsHint":
+    "把这一轮发出去的那句放回主输入框，并把本轮 {count} 个子代理一并回退",
+  "rewind.round.fromSubagentHint":
+    "回到主会话并把这一轮发出去的那句放回输入框；相关子代理也会一起回退",
 };
 
 export const zh = {
@@ -1587,6 +1603,24 @@ const panelEn = {
   "panel.shellSeparator": ", ",
   "maint.partialList": " · ",
   "maint.cleanupSeparator": ", ",
+  "rewind.settings": "Conversation appearance",
+  "rewind.show": "Show the rewind button in the composer",
+  "rewind.readAgain": "Try again",
+  "rewind.label": "Undo",
+  "rewind.aria": "Undo",
+  "rewind.busy": "Undoing…",
+  "rewind.empty": "Nothing to undo",
+  "rewind.fail": "Undo failed: {error}",
+  "rewind.once": "Undo once",
+  "rewind.once.hint":
+    "Put this round's message back in the box and drop only this round",
+  "rewind.round": "Undo last round",
+  "rewind.round.hint":
+    "Put this round's message back in the box; subagents drop only this round",
+  "rewind.round.subagentsHint":
+    "Restore this turn's prompt to the main input and rewind {count} subagent(s) from this turn",
+  "rewind.round.fromSubagentHint":
+    "Return to the main session with this round's message in the box and rewind related subagents",
 };
 
 export const en = {
