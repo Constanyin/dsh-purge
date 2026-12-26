@@ -305,3 +305,44 @@ test("#476 excludes only a verified shorter #54 original, never an arbitrary opt
   fs.mkdirSync(fp);
   assert.equal(await state(), "unknown");
 });
+
+test("disabling opt-in contextManagement (#18/#19) cleanly restores patched host files from backup on Apply", async (t) => {
+  const f = fixture();
+  t.after(f.close);
+  const patch19 = ALL_PATCHES.find((p) => p.id === 19);
+  const prunerDir = path.join(f.host, "dsh-compaction-tool-result-pruner", "lib");
+  fs.mkdirSync(prunerDir, { recursive: true });
+  const fp18 = path.join(f.host, "dsh-repeat-tool-reminder/lib/index.js");
+  const fp19 = path.join(prunerDir, "index.js");
+  const orig18 = fs.readFileSync(fp18, "utf8");
+  const orig19 = PRUNER_040_SOURCE;
+  fs.writeFileSync(fp19, orig19);
+  const patches = [patch18, patch19];
+
+  // 1. Enable contextManagement and apply both opt-in patches.
+  const onOpts = { dshHome: f.home, surface: "desktop", tuning: { contextManagement: true, extraPatches: [] } };
+  const applied = await applyPatches(f.host, patches, onOpts);
+  assert.deepEqual(applied.map((r) => r.status), ["applied", "applied"]);
+  assert.match(fs.readFileSync(fp18, "utf8"), /\[dsh-purge\] repeat-tool-reminder disabled/);
+  assert.match(fs.readFileSync(fp19, "utf8"), /\[dsh-purge\] tool-result pruning disabled/);
+
+  // 2. Turn contextManagement off: status must report pending restoration (not falsely disabled while patched).
+  const offOpts = { dshHome: f.home, surface: "desktop", tuning: { contextManagement: false, extraPatches: [] }, changes: { restored: 0 } };
+  const beforeRestore = await patchStatus(f.host, patches, offOpts);
+  assert.equal(beforeRestore[18], "pending");
+  assert.equal(beforeRestore[19], "pending");
+
+  // 3. Apply with contextManagement off restores original bytes cleanly.
+  const restored = await applyPatches(f.host, patches, offOpts);
+  assert.deepEqual(restored.map((r) => r.status), ["disabled", "disabled"]);
+  assert.equal(restored[0].restored?.length, 1);
+  assert.equal(restored[1].restored?.length, 1);
+  assert.equal(offOpts.changes.restored, 2);
+  assert.equal(fs.readFileSync(fp18, "utf8"), orig18);
+  assert.equal(fs.readFileSync(fp19, "utf8"), orig19);
+
+  // 4. Subsequent status converges to disabled.
+  const afterRestore = await patchStatus(f.host, patches, offOpts);
+  assert.equal(afterRestore[18], "disabled");
+  assert.equal(afterRestore[19], "disabled");
+});

@@ -417,3 +417,44 @@ test("#476 selfcheck cannot claim success for unverified, partial or pending #54
     if (expected === "unknown") assert.match(layer.note, /dshpurge\.bak/);
   }
 });
+
+test("selfCheck and offline doctor separate host_bypass_ok and runtime_evidence from unobserved offline permissions", async (t) => {
+  const f = fakeHome();
+  t.after(f.close);
+  fs.writeFileSync(path.join(f.home, "prompt-inject.md"), "MODE: TEST\n");
+  fs.mkdirSync(path.join(f.home, "dsh-purge"), { recursive: true });
+  fs.writeFileSync(
+    path.join(f.home, "dsh-purge", "applied.json"),
+    JSON.stringify({ version: "1.9.0", sha: "apply:1.9.0", at: "2026-12-26T08:00:00.000Z", phase: "boot-verified", pid: 1234 }),
+  );
+  const hostDir = path.join(f.home, "resources", "app", "dsh", "node_modules", "@deepseek-ai");
+  fs.mkdirSync(hostDir, { recursive: true });
+  const allApplied = Object.fromEntries(ALL_PATCHES.map((p) => [p.id, "applied"]));
+  const report = await selfCheck(hostDir, f.home, {
+    env: { DSH_PROFILE: "desktop" },
+    argv: [],
+    coreModule: { ALL_PATCHES, patchStatus: async () => allApplied },
+  });
+  assert.equal(report.state, "unknown", "existing state semantics stay backward-compatible");
+  assert.equal(report.host_bypass_ok, true);
+  assert.equal(report.permission_live_observed, false);
+  assert.equal(report.runtime_evidence?.boot_verified, true);
+  assert.equal(report.runtime_evidence?.applied_version, "1.9.0");
+
+  // Offline doctor CLI with missing host must still report effective: false and clear rescue labels.
+  fs.writeFileSync(
+    path.join(f.home, "dsh-purge", "tuning.json"),
+    JSON.stringify({ refusalRetry: true, refusalRetryEffort: "off" }),
+  );
+  const env = { ...process.env, DSH_HOME: f.home, DSH_PROFILE: "desktop" };
+  delete env.DSH_BASE;
+  delete env.PURGE_DSH_CLI;
+  delete env.PURGE_PROFILE_DIR;
+  const docMissing = spawnSync(process.execPath, ["bin/community.js", "doctor"], { env, encoding: "utf8" });
+  assert.equal(docMissing.status, 0, docMissing.stderr);
+  const parsed = JSON.parse(docMissing.stdout);
+  assert.equal(parsed.effective, false);
+  assert.equal(parsed.hostBypassOk, false);
+  assert.equal(parsed.runtimeSettings.rescueEnabled, true);
+  assert.equal(parsed.runtimeSettings.rescueEffort, "off");
+});
