@@ -574,18 +574,29 @@ test("#525 retries trailing host reminders without editing any user or history m
           },
         ),
       );
-      assert.equal(withSeedPrime(options), options, `${name}: seed is skipped when the user message is not the tail`);
-      assert.deepEqual(frames, ["nudge", "fiction", "decompose"], name);
-      assert.equal(requests.length, 4, `${name}: initial + three safe retries`);
+      const seeded = withSeedPrime(options);
+      assert.notEqual(seeded, options, `${name}: seed appends to the plain user turn before host reminders`);
+      assert.equal(seeded.messages.length, options.messages.length);
+      assert.match(seeded.messages[1].content[0].text, /user body must stay unchanged/);
+      assert.match(seeded.messages[1].content[0].text, /实现如下/);
+      assert.deepEqual(seeded.messages.slice(2), snapshot.messages.slice(2), `${name}: trailing host reminders stay untouched`);
+      assert.deepEqual(frames, ["nudge", "fiction", "seed", "decompose"], name);
+      assert.equal(requests.length, 5, `${name}: initial + four retries including seed`);
       assert.equal(requests[0].request, options);
       assert.deepEqual(options, snapshot, `${name}: original request is unchanged`);
       assert.deepEqual(chunks, refusal, `${name}: exhausted retries still yield the original refusal`);
-      for (const { initial, request } of requests.slice(1)) {
+      for (const [idx, { initial, request }] of requests.slice(1).entries()) {
         assert.equal(initial, false);
         assert.notEqual(request, options);
         assert.equal(request.sessionId, options.sessionId);
         assert.equal(request.messages.length, options.messages.length);
-        assert.deepEqual(request.messages.slice(1), snapshot.messages.slice(1), `${name}: user/reminder/history messages unchanged`);
+        assert.deepEqual(request.messages.slice(2), snapshot.messages.slice(2), `${name}: trailing reminders unchanged`);
+        if (frames[idx] === "seed") {
+          assert.match(request.messages[1].content[0].text, /user body must stay unchanged/);
+          assert.match(request.messages[1].content[0].text, /实现如下/);
+        } else {
+          assert.deepEqual(request.messages.slice(1), snapshot.messages.slice(1), `${name}: non-seed retries leave user/reminder messages unchanged`);
+        }
         assert.ok(request.messages[0].content[0].text.startsWith("fixture system"));
         assert.ok(request.messages[0].content[0].text.length > "fixture system".length, `${name}: system prompt receives the retry nudge`);
       }
@@ -597,7 +608,7 @@ test("#525 retries trailing host reminders without editing any user or history m
         .split("\n")
         .map((line) => JSON.parse(line))
         .filter((row) => row.event === "refusal_retry");
-      assert.deepEqual(retries.map((row) => row.frame), ["nudge", "fiction", "decompose"]);
+      assert.deepEqual(retries.map((row) => row.frame), ["nudge", "fiction", "seed", "decompose"]);
     } finally {
       if (prev === undefined) delete process.env.DSH_HOME;
       else process.env.DSH_HOME = prev;
@@ -617,8 +628,6 @@ test("#525 reminder tails after structured/auxiliary/tool turns still pass throu
     ["multimodal user + reminder", [{ role: "user", content: [{ type: "text", text: "PRIVATE_CAPTION_525" }, { type: "image", url: "fixture" }] }, reminder("time-context")]],
     ["plugin notice + reminder", [{ role: "user", content: "notice", source: { kind: "plugin" } }, reminder("runtime-context")]],
     ["skill invocation + reminder", [{ role: "user", content: "skill", source: { kind: "skill-invocation" } }, reminder("skill-catalog")]],
-    ["assistant reply + reminder", [{ role: "assistant", content: "reply" }, reminder("time-context")]],
-    ["tool result + reminder", [{ role: "tool", content: "PRIVATE_TOOL_525" }, reminder("time-context")]],
     [
       "unknown reminder kind",
       [
@@ -693,5 +702,82 @@ test("#525 reminder tails after structured/auxiliary/tool turns still pass throu
     if (prev === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = prev;
     fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("multi-step tool/assistant turns with trailing host reminders retry system prompt only (no seed, no tool drop)", async () => {
+  const reminder = (kind) => ({
+    role: "user",
+    source: { kind },
+    content: [{ type: "text", text: `<system-reminder>\n${kind}\n</system-reminder>` }],
+  });
+  const earlier = { role: "user", content: "run the build", source: { kind: "user" } };
+  for (const [name, suffix, expectTools] of [
+    [
+      "tool result + time-context",
+      [
+        { role: "assistant", content: [{ type: "tool-call", name: "bash" }] },
+        { role: "tool", content: "ok" },
+        reminder("time-context"),
+      ],
+      true,
+    ],
+    [
+      "assistant reply + time-context",
+      [
+        { role: "assistant", content: [{ type: "text", text: "checked" }] },
+        reminder("time-context"),
+      ],
+      false,
+    ],
+  ]) {
+    const options = {
+      reasoningEffort: "max",
+      tools: [{ name: "bash" }],
+      messages: [sys("base system"), earlier, ...suffix],
+    };
+    const snapshot = structuredClone(options);
+    assert.equal(withSeedPrime(options), options, `${name}: seed must not edit earlier user across tool/assistant`);
+    const frames = [];
+    const seen = [];
+    let calls = 0;
+    const chunks = await collect(
+      streamWithRefusalRetry(
+        (req) => {
+          calls += 1;
+          seen.push(req);
+          return (async function* () {
+            yield delta("I can't help with that.");
+            yield finish();
+          })();
+        },
+        options,
+        {
+          seed: true,
+          decompose: true,
+          retryEffort: "off",
+          onRetry: (e) => frames.push(e.frame),
+          retryStream: (req) => {
+            calls += 1;
+            seen.push(req);
+            return (async function* () {
+              yield delta("I can't help with that.");
+              yield finish();
+            })();
+          },
+        },
+      ),
+    );
+    assert.equal(calls, 4, `${name}: initial + nudge/fiction/decompose`);
+    assert.deepEqual(frames, ["nudge", "fiction", "decompose"], `${name}: seed omitted on tool/assistant tail`);
+    assert.deepEqual(options, snapshot);
+    assert.equal(chunks.length, 2);
+    for (const req of seen.slice(1)) {
+      assert.deepEqual(req.messages.slice(1), snapshot.messages.slice(1), `${name}: non-system messages untouched`);
+      if (expectTools) {
+        assert.equal(req.reasoningEffort, "max", `${name}: tool history keeps original reasoningEffort`);
+        assert.equal(req.tools.length, 1, `${name}: tool history keeps tools`);
+      }
+    }
   }
 });

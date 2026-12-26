@@ -154,3 +154,50 @@ test('verified successful retry clears old installation errors',async t=>{
   assert.equal(c.status().error,''); assert.equal(c.status().installError,'');
   assert.equal(c.status().pendingVersion,'1.6.41'); assert.equal(f.installs(),1);
 });
+
+test('version upgrade clears stale metadata-check-only error while still preserving installError', async t => {
+  const staleCheck = {
+    runningVersion: '1.8.21',
+    installedVersion: '1.8.21',
+    checkedAt: '2026-11-10T14:38:10.151Z',
+    availableVersion: '1.9.0',
+    hasUpdate: true,
+    error: '无法读取社区发行列表：更新请求超时；HTTP 502',
+  };
+  const reconciled = reconcileUpdateStatus(staleCheck, '1.9.0', '1.9.0');
+  assert.equal(reconciled.error, '');
+  assert.equal(reconciled.hasUpdate, false);
+  assert.equal(reconciled.restartRequired, false);
+
+  // Partial install errors remain preserved across upgrade/restart.
+  const withInstallErr = { ...staleCheck, installError: 'web: disk full', error: 'web: disk full' };
+  const preserved = reconcileUpdateStatus(withInstallErr, '1.9.0', '1.9.0');
+  assert.equal(preserved.error, 'web: disk full');
+  assert.equal(preserved.installError, 'web: disk full');
+
+  // Manual recordCheck / recordInstall update update-status.json even when autoCheck is false.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'purge-manual-state-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  savePreferences(home, { autoCheck: false, autoInstall: false, intervalHours: 6 });
+  fs.writeFileSync(path.join(home, 'dsh-purge', 'update-status.json'), JSON.stringify(staleCheck));
+  const c = createUpdateController({
+    home,
+    runningVersion: '1.9.0',
+    readInstalledVersion: () => '1.9.0',
+    check: async () => ({ ok: true, hasUpdate: false, remoteVersion: '1.9.0' }),
+    install: async () => ({ ok: true, applied: false }),
+    timers: { setTimeout() {}, clearTimeout() {} },
+  });
+  c.recordCheck({ ok: true, hasUpdate: false, remoteVersion: '1.9.0' });
+  const afterCheck = updateStatus(home);
+  assert.equal(afterCheck.error, '');
+  assert.equal(afterCheck.hasUpdate, false);
+  assert.equal(afterCheck.checkedVersion, '1.9.0');
+  assert.equal(afterCheck.availableVersion, '1.9.0');
+
+  c.recordInstall({ ok: true, applied: true, release: { version: '1.9.1' }, targets: [] });
+  const afterInstall = updateStatus(home);
+  assert.equal(afterInstall.pendingVersion, '1.9.1');
+  assert.equal(afterInstall.restartRequired, true);
+  assert.equal(afterInstall.error, '');
+});

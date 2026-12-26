@@ -237,7 +237,20 @@ if (LEGACY[op]) {
     const layers = Array.isArray(report.layers) ? report.layers : [];
     const pending = layers.filter(x => x.state === "pending").map(x => x.title);
     const broken = layers.filter(x => x.state === "broken").map(x => x.title);
-    const uncertain = layers.filter(x => ["unknown", "inferred"].includes(x.state)).map(x => x.title);
+    const uncertainLayers = layers.filter(x => ["unknown", "inferred"].includes(x.state));
+    const uncertain = uncertainLayers.map(x => x.title);
+    const configLayer = layers.find(x => x.kind === "config");
+    const offlinePermissionOnly = Boolean(
+      report.host_bypass_ok &&
+      broken.length === 0 &&
+      pending.length === 0 &&
+      uncertainLayers.length === 1 &&
+      uncertainLayers[0] === configLayer &&
+      configLayer?.state === "unknown" &&
+      configLayer?.detail?.source === "unobserved" &&
+      !configLayer?.detail?.error,
+    );
+    const bootVerified = Boolean(report.runtime_evidence?.boot_verified);
     let tuning, tuningError;
     try {
       tuning = readTuning(home);
@@ -256,7 +269,10 @@ if (LEGACY[op]) {
       reasons.push("插件文件已安装，但补丁/预设尚未完整加载");
       if (report.needsApply) actions.push("在 Purge 面板点「应用」，然后完整退出重开 DSH");
     }
-    if (uncertain.length || report.support_note) {
+    if (offlinePermissionOnly) {
+      reasons.push("离线 CLI 未连接运行中的宿主进程，无法直接观测实时权限预设；宿主补丁、注入文件与磁盘布局均已通过。");
+      actions.push("如需核对实时默认权限，请在运行中的 DSH 面板打开 Purge 状态页查看。");
+    } else if (uncertain.length || report.support_note) {
       reasons.push(report.support_note || "部分自检项缺少直接证据，详见逐层自检。");
       actions.push(report.host ? "运行 purge-community selfcheck 查看未确认项" : "请在目标宿主内自检，或用 DSH_BASE 指定其 @deepseek-ai 目录");
     }
@@ -273,20 +289,36 @@ if (LEGACY[op]) {
       reasons.push("新会话默认关闭思考：交付更稳，但复杂任务推理深度下降");
       actions.push("需要思考时运行 purge-community thinking max 或 high");
     } else if (!effort) reasons.push("未读取到新会话默认推理档；可能配置未落盘或 profile 非 desktop");
+    const hostEffective = report.state === "ok" || offlinePermissionOnly;
     let verdict = "尚未真正生效";
-    if (["unknown", "inferred"].includes(report.state)) verdict = "证据不足，暂时无法确认是否生效";
-    if (report.state === "ok") {
+    if (offlinePermissionOnly) {
+      if (tuningError) verdict = "宿主补丁与注入已就绪，但运行配置读取失败";
+      else if (tuning.refusalRetry === true) {
+        verdict = bootVerified
+          ? "宿主补丁与注入已生效（已启动核对），自动恢复已开启；离线 CLI 无法直接观测实时权限"
+          : "宿主补丁与注入已就绪，自动恢复已开启；离线 CLI 无法直接观测实时权限";
+      } else {
+        verdict = "宿主补丁与注入已就绪，但拒答后没有自动恢复；离线 CLI 无法直接观测实时权限";
+      }
+    } else if (["unknown", "inferred"].includes(report.state)) {
+      verdict = "证据不足，暂时无法确认是否生效";
+    } else if (report.state === "ok") {
       verdict = tuningError ? "自检通过，运行配置读取失败" : (tuning.refusalRetry === true ? "已生效，自动恢复已开启" : "已生效，但拒答后没有自动恢复");
     }
     result = {
-      ok: report.state === "ok" && !tuningError,
-      effective: report.state === "ok",
+      ok: hostEffective && !tuningError,
+      effective: hostEffective,
+      hostBypassOk: Boolean(report.host_bypass_ok),
+      permissionLiveObserved: Boolean(report.permission_live_observed),
+      bootVerified,
+      ...(report.runtime_evidence ? { runtimeEvidence: report.runtime_evidence } : {}),
       verdict,
       selfcheck: { state: report.state, pending, broken, uncertain, applied: report.patch?.applied, total: report.patch?.total },
       runtimeSettings: {
         thinkingEffort: effort || "unknown",
         refusalRetry: tuningError ? null : tuning.refusalRetry === true,
-        rescueEffort: tuningError ? null : tuning.refusalRetryEffort || "off(disabled)",
+        rescueEnabled: tuningError ? null : Boolean(tuning.refusalRetryEffort),
+        rescueEffort: tuningError ? null : tuning.refusalRetryEffort || "disabled",
         ...(tuningError ? { error: tuningError } : {}),
       },
       reasons, actions,

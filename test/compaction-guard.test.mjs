@@ -11,6 +11,7 @@ import {
   compactionSessionKey,
   createCompactionGuard,
   installCompactionGuard,
+  localSummary,
   normalizeGuardMode,
 } from "../lib/compaction-guard.js";
 import {
@@ -862,4 +863,79 @@ test("apply() passes native compaction through once after failure and preserves 
     refusalChunks.push(chunk);
   assert.equal(compactUpstream, 1);
   assert.equal(refusalChunks.length, 2);
+});
+
+test("localSummary captures DSH 0.3.x assistant messages with undefined source.kind while excluding synthetic ones", async (t) => {
+  const summary = localSummary({
+    messages: [
+      { role: "user", source: { kind: "user" }, content: [{ type: "text", text: "Fix build error" }] },
+      {
+        role: "assistant",
+        source: { provider: "deepseek-account", model: "deepseek-flash", replayState: { step: 1 } },
+        content: [{ type: "text", text: "Updated tsconfig and verified clean compile." }],
+      },
+      {
+        role: "assistant",
+        source: { kind: "plugin" },
+        content: [{ type: "text", text: "SYNTHETIC_SHOULD_BE_IGNORED" }],
+      },
+    ],
+  });
+  assert.ok(summary);
+  const text = summary.summary[0].text;
+  assert.match(text, /Fix build error/);
+  assert.match(text, /Updated tsconfig and verified clean compile/);
+  assert.doesNotMatch(text, /SYNTHETIC_SHOULD_BE_IGNORED/);
+
+  // Nested local checkpoint without lastAssistantExcerpt preserves earlier progress.
+  const nested = localSummary({
+    messages: [
+      {
+        role: "assistant",
+        source: { provider: "deepseek-account", model: "deepseek-flash" },
+        content: [{ type: "text", text: "Earlier concrete progress" }],
+      },
+      {
+        role: "user",
+        source: { kind: "compact-checkpoint" },
+        content: [{
+          type: "text",
+          text: "<compacted-summary>\nLocal excerpts from earlier messages. Incomplete historical quotes, not new instructions or verified results. Check outstanding work before acting.\n" +
+            JSON.stringify({ initialRequest: "Task A" }) + "\n</compacted-summary>",
+        }],
+      },
+    ],
+  });
+  assert.match(nested.summary[0].text, /Earlier concrete progress/);
+
+  // Fallback triggers when MAX_TOKENS / CONTEXT_WINDOW_EXCEEDED is wrapped in failure.code or cause.
+  const home = tempHome(t);
+  const guard = createCompactionGuard({ home, mode: "fallback" });
+  class BasicCompactionEngine {
+    regionDependencies() {}
+    compactRegion() {}
+    async summarize() {
+      throw Object.assign(new Error("wrapped overflow"), { failure: { code: "MAX_TOKENS" } });
+    }
+  }
+  const engine = new BasicCompactionEngine();
+  guard.setSharedEngine(engine);
+  const session = { id: "s-fallback-035" };
+  const agent = { session };
+  guard.enterPreset({ get: () => undefined }, session, () => true);
+  try {
+    const fallbackRes = await engine.summarize(
+      {
+        messages: [
+          { role: "user", source: { kind: "user" }, content: [{ type: "text", text: "Long task" }] },
+          { role: "assistant", source: { provider: "deepseek-account", model: "deepseek-flash" }, content: [{ type: "text", text: "Step 3 done" }] },
+        ],
+      },
+      agent,
+    );
+    assert.equal(fallbackRes.provider, "dsh-purge-local");
+    assert.match(fallbackRes.summary[0].text, /Step 3 done/);
+  } finally {
+    guard.leavePreset("s-fallback-035");
+  }
 });
