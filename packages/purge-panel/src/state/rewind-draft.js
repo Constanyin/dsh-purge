@@ -55,16 +55,23 @@ export function createRewindDraft(allowed = () => true, namespace = "") {
     if (at) seenAt = at;
   }
 
-  function rewindText(t, key, fallback) {
+  function rewindText(t, key, fallback, params) {
+    let text = "";
     try {
       if (typeof t === "function") {
-        const value = t(key);
-        if (value && value !== key) return value;
+        const value = params ? t(key, params) : t(key);
+        if (value && value !== key) text = value;
       }
     } catch {
       /* ignore */
     }
-    return fallback;
+    if (!text) text = fallback;
+    if (params && typeof text === "string" && text.includes("{")) {
+      return text.replace(/\{(\w+)\}/g, (match, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : match,
+      );
+    }
+    return text;
   }
 
   function currentSessionId(sessions) {

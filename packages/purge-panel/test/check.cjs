@@ -53,6 +53,7 @@ const responses = {
   "/dsh-purge/own-servers": { ok: true, content: "example.test" },
   "/dsh-purge/hooks-deny": { ok: true, hooksDenyBypass: false },
   "/dsh-purge/drill-grant": { ok: true, granted: false },
+  "/dsh-purge/boost": { ok: true, rewind: false },
 };
 const storage = {
   getItem: () => null,
@@ -145,7 +146,12 @@ assert(
 );
 if (process.env.PANEL_CLIENT) {
   assert.equal(plugin.name, "dsh-purge-panel");
-  assert(!seats.some((seat) => seat.spec.id === "dsh-purge-rewind"));
+  const rewindSeat = seats.find(
+    (x) => x.spec.name === "conversation.input.right",
+  );
+  assert(rewindSeat, "rewind slot is registered");
+  assert.equal(rewindSeat.spec.id, "dsh-purge-rewind");
+  assert.equal(rewindSeat.spec.order, 20);
 }
 const railSeat = seats.find((x) => x.spec.name === "sidebar.panellist");
 assert(railSeat, "left rail entry is registered");
@@ -315,7 +321,7 @@ const test = async () => {
     );
     await act(async () => o.unmount());
     console.log(
-      "PASS: isolated overlay, first-run welcome notice, upstream version warning, unavailable service warning, retired composer slot absent",
+      "PASS: isolated overlay, first-run welcome notice, upstream version warning, unavailable service warning, restored composer rewind slot",
     );
   }
   console.log(

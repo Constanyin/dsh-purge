@@ -10,6 +10,7 @@ import {
 } from "../shared/locale.js";
 import { PresetSettings } from "./preset-settings.js";
 import { InjectSettings } from "./inject-settings.js";
+import { RewindSetting } from "./rewind-setting.js";
 import { Btn, HelpTip } from "./primitives.js";
 import {
   plainWebLayout,
@@ -464,6 +465,7 @@ export function PurgePage() {
       h(
         "div",
         { hidden: tab !== "more", className: "dshpp-sec" },
+        __COMMUNITY__ && tab === "more" ? h(RewindSetting) : null,
         visited.more
           ? h(PurgifySection, { page: "more", community: __COMMUNITY__ })
           : null,
